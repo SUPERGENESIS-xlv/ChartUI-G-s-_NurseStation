@@ -115,3 +115,48 @@ export function directoryRows(dir) {
   const seen = new Set();
   return dir.entries.filter((e) => (seen.has(e.local) ? false : seen.add(e.local))).map((e) => ({ local: e.local, charge: e.charge || [], nurses: (e.nurses || []).map((n) => ({ id: n.id, role: n.role, gem: n.gem })) }));
 }
+
+/** Wings of the SF hospital: which room each department sits in. Every department is in exactly one wing; the corridor holds no department. */
+export const WARDS = [
+  { id: "reception", label: "受付 Reception", look: "white-and-cyan", note: "mail gateway (content-blind)", locals: ["cloud-flare-nurse-station", "cloud-hot_info-access"] },
+  { id: "library", label: "書庫 Library", look: "brass-and-green-lamp", note: "forms, ledger, provenance", locals: ["study-labs-forms"] },
+  { id: "observation", label: "観察室 Observation", look: "hologram-and-scrubs", note: "general information only; nothing stored", locals: ["care-derma-guide", "care-psych-guide"] },
+  { id: "serverhall", label: "サーバー室 Server hall", look: "racks-and-cyan-glass", note: "plans only; a human runs every step", locals: ["cloud-vultr-server-ops", "cloud-apollo-graph-server"] },
+  { id: "corridor", label: "時計の廊下 Corridor", look: "hourglass-and-amber", note: "status and time; no department", locals: [] },
+];
+
+/** Rows for the floor plan. Throws if a department is missing from the plan or placed twice, so the plan can never drift from the directory. */
+export function wardRows(dir) {
+  const locals = directoryRows(dir).map((d) => d.local);
+  const placed = WARDS.flatMap((w) => w.locals);
+  if (new Set(placed).size !== placed.length) throw new Error("department_placed_twice");
+  for (const l of locals) if (!placed.includes(l)) throw new Error("department_not_in_plan");
+  for (const l of placed) if (!locals.includes(l)) throw new Error("plan_names_unknown_department");
+  return WARDS.map((w) => ({ id: w.id, label: w.label, look: w.look, note: w.note, departments: [...w.locals] }));
+}
+
+/** Validate gem-kit/1: provisional, nothing integrated, nothing verified by default, no long quotation, a single {~} slot in the play template. */
+export function validateKit(kit) {
+  if (!kit || kit.format !== "gem-kit/1" || kit.isProvisional !== true || !Object.prototype.hasOwnProperty.call(GEMS, kit.gem)) throw new Error("not_a_provisional_kit");
+  if (kit.source.status !== "not_integrated") throw new Error("source_must_not_be_integrated");
+  if (!Array.isArray(kit.belongings) || kit.belongings.length < 1 || kit.belongings.length > 12) throw new Error("belongings_count");
+  const ids = new Set();
+  for (const b of kit.belongings) {
+    if (typeof b.id !== "string" || ids.has(b.id)) throw new Error("belonging_ids");
+    ids.add(b.id);
+    if (b.verified !== false) throw new Error("belongings_start_unverified");
+    if (typeof b.label !== "string" || b.label.length < 1 || b.label.length > 40 || /[<>]/.test(b.label)) throw new Error("bad_label");
+    if (typeof b.note !== "string" || b.note.length > 400) throw new Error("bad_note");
+    if (b.kind === "play") { renderTitleCall(b.template, b.default); }
+  }
+  for (const r of kit.gospelsReference.rows) {
+    if (r.people.length > 12 || r.places.length > 12 || [...r.people, ...r.places].some((x) => x.length > 20 || /[<>]/.test(x))) throw new Error("reference_row_too_long");
+  }
+  if (kit.gospelsReference.verified !== false) throw new Error("reference_must_be_unverified");
+  return true;
+}
+
+export function kitRows(kit) {
+  validateKit(kit);
+  return kit.belongings.map((b) => ({ id: b.id, kind: b.kind, label: b.kind === "play" ? renderTitleCall(b.template, b.default) : b.label, status: "unverified" }));
+}
